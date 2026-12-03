@@ -350,6 +350,7 @@ with st.sidebar:
         ("🚫", "Cancel Shoot Order"),
         ("✏️", "Edit Yarn Outwards"),
         ("✏️", "Edit Yarn Inwards"),
+        ("💾", "Data Backup"),
     ]
     with st.expander("✏️  Edits",
                      expanded=st.session_state.page in [p for _,p in _EDITS]):
@@ -6543,6 +6544,63 @@ elif menu == "Cancel Shoot Order":
                     if "cancel_so_oid" in st.session_state:
                         del st.session_state["cancel_so_oid"]
                     st.rerun()
+
+
+# ═════════════════════════════════════════════════════════
+#  DATA BACKUP
+# ═════════════════════════════════════════════════════════
+elif menu == "Data Backup":
+    st.markdown('<div class="page-header"><h1>💾 Data Backup</h1></div>', unsafe_allow_html=True)
+    st.caption(
+        "Downloads a complete backup of all Firestore data (every collection, all records) "
+        "as a ZIP file to this device. Media files and PDFs in Storage/Drive are not included."
+    )
+
+    if st.button("📦 Generate Backup", type="primary", key="backup_gen_btn"):
+        import zipfile
+        import json as _bjson
+        from datetime import datetime as _bdt, date as _bdate
+
+        def _backup_json_default(obj):
+            if isinstance(obj, (_bdt, _bdate)):
+                return obj.isoformat()
+            return str(obj)
+
+        with st.spinner("Reading all collections from Firestore..."):
+            zip_buf  = io.BytesIO()
+            manifest = {}
+            with zipfile.ZipFile(zip_buf, "w", zipfile.ZIP_DEFLATED) as zf:
+                for coll_ref in db.collections():
+                    name = coll_ref.id
+                    docs = {d.id: d.to_dict() for d in coll_ref.stream()}
+                    zf.writestr(f"{name}.json", _bjson.dumps(
+                        docs, indent=2, default=_backup_json_default, ensure_ascii=False
+                    ))
+                    manifest[name] = len(docs)
+                zf.writestr("_manifest.json", _bjson.dumps({
+                    "generated_at": _bdt.now().strftime("%Y-%m-%d %H:%M:%S"),
+                    "collections":  manifest,
+                }, indent=2))
+            zip_buf.seek(0)
+
+        st.session_state["_backup_zip"]      = zip_buf.getvalue()
+        st.session_state["_backup_manifest"] = manifest
+        st.success(f"✅ Backup ready — {len(manifest)} collections, {sum(manifest.values())} documents")
+
+    if "_backup_zip" in st.session_state:
+        st.markdown("#### Collections included")
+        st.dataframe(
+            pd.DataFrame([{"Collection": k, "Documents": v}
+                          for k, v in st.session_state["_backup_manifest"].items()]),
+            use_container_width=True, hide_index=True,
+        )
+        st.download_button(
+            "⬇️ Download Backup ZIP",
+            data=st.session_state["_backup_zip"],
+            file_name=f"lkf_erp_backup_{date.today().strftime('%Y-%m-%d')}.zip",
+            mime="application/zip",
+            key="backup_download_btn",
+        )
 
 
 elif menu == "Import Data":
