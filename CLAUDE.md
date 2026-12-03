@@ -28,7 +28,8 @@ Textile knitting factory. Tracks orders from PO → Knitting → External Proces
 ## Menu Structure
 ```
 Dashboard
-Forms:    PO | Shoot Order | Process Out | Process Inward | Packing | Cancel Order
+Forms:    PO | Shoot Order | Process Out | Process Inward | Packing | Cancel Order |
+          Yarn Outwards | Yarn Inwards | Job Work Received | Job Work Dispatch
 Reports:  All Orders | Pending (STRIPE/PLAIN) | In Production | Cancelled |
           Customer Report | Customer Pending | Pending Drill-Down | Processing Report |
           Part Dispatched | In House
@@ -49,10 +50,12 @@ Edits:    Edit PO | Edit Packing List | Delete Packing List |
 | `process_inward` | `{ChallanNo}_{LotNo}` | ChallanNo, Date, PartyName, VehicleNo, LotNo, OrderId, `Customer name`, Item, Colour, Process, SentRoll, SentQty, ReceivedRoll, ReceivedQty, ShortQty, ShortPct, Rate, Amount, Remarks, **ProcessOutDocId**, pdf_url |
 | `PackingListRaw` | `{RawId}` | RawId (auto-int), Date, OrderId, `Customer name`, Item, FabricDetails, AccessoryDetails, pdf_url |
 | `cancel_orders` | `{OrderId}_{Date}` | OrderId, Date, Customer, Item, Reason, Status (VALID/INVALID) |
-| `customer_master` | `{CustomerName}` (uppercase) | CustomerName |
+| `customer_master` | `{CustomerName}` (uppercase) | CustomerName, GstNo (optional) |
 | `item_master` | `{ItemName}` (uppercase) | ItemName |
 | `processor_master` | `{ProcessorName}` (uppercase) | ProcessorName, GstNo |
 | `counters` | `po_order_id` | last_id (atomic int) |
+| `job_work_received` | `{ChallanNo}_{LotNo}_{index}` | ChallanNo, Date, CustomerName, CustomerChallanNo, VehicleNo, LotNo, Item, Colour, Roll, Qnty, Process, DiaGsm |
+| `job_work_dispatch` | `{ChallanNo}_{LotNo}_{index}` | ChallanNo, Date, CustomerName, CustomerGstNo, VehicleNo, LotNo, Item, Colour, Roll, Qnty, Process, CustomerChallanNo, Remarks, **ReceivedDocId** |
 
 > **Note:** Firestore field is `"Customer name"` (with space) — not `"Customer"` or `"CustomerName"`.
 > In DataFrames it is normalised to `Customer` and `CustomerNorm` (no spaces, uppercase).
@@ -131,6 +134,17 @@ If `received < sent` → still pending.
 
 **Tier 2 — Waterfall (legacy records without ProcessOutDocId):**
 Group by LotNo. Run exact-qty match first to claim receipts. Remaining receipts applied chronologically (by date + doc_id order) across entries.
+
+---
+
+## Job Work Received / Dispatch — Key Details
+
+Mirror of Process Out/Inward, but for job work LKF does **for** outside customers (not tied to LKF's own PO/OrderId system) — a customer sends raw goods in for processing, LKF sends the finished goods back.
+
+- **No OrderId linkage anywhere** — Item/Colour/Process entered directly, not derived from a PO
+- **Job Work Received:** records goods coming in. Captures the **customer's own challan number** (`CustomerChallanNo`) — the challan they sent the goods on — separate from LKF's own auto-incrementing `ChallanNo`. No printed document, just saved + View Records.
+- **Job Work Dispatch:** records goods going back out after processing. Customer dropdown shows only that customer's **pending** lots (received but not yet fully dispatched) — exact-match only via `ReceivedDocId` (no legacy-waterfall tier needed, unlike Process Inward, since this is a clean system with no pre-existing untagged records). Produces a printable HTML challan (same ephemeral-HTML pattern as Process Out) showing the customer's GST No (fetched from `customer_master` at save time) and each lot's original `CustomerChallanNo`. Has its own **Print Challan** reprint tab for the same reason Process Out does — the HTML challan isn't stored anywhere.
+- **ChallanNo sequences are independent** — Job Work Received and Job Work Dispatch each scan their own collection (floor 100, so first value is 101), same convention as every other challan-based module.
 
 ---
 

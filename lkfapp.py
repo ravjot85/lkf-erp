@@ -275,6 +275,8 @@ _FORMS = [
     ("❌", "Cancel Order"),
     ("🧵", "Yarn Outwards"),
     ("🧶", "Yarn Inwards"),
+    ("📨", "Job Work Received"),
+    ("📤", "Job Work Dispatch"),
 ]
 _REPORTS = [
     "📋 All Orders",
@@ -1221,10 +1223,17 @@ elif menu == "Customer Master":
     action = st.radio("Action", ["Add Customer", "View / Edit / Delete"], horizontal=True)
 
     if action == "Add Customer":
-        name = st.text_input("Customer Name")
+        cmc1, cmc2 = st.columns(2)
+        with cmc1:
+            name = st.text_input("Customer Name *")
+        with cmc2:
+            customer_gst = st.text_input("GST No. (optional)")
         if st.button("Save Customer"):
             if name.strip():
-                db.collection("customer_master").document(name.upper()).set({"CustomerName": name.upper()})
+                db.collection("customer_master").document(name.upper()).set({
+                    "CustomerName": name.upper(),
+                    "GstNo":        customer_gst.strip().upper(),
+                })
                 st.success("Customer saved")
             else:
                 st.error("Enter a customer name")
@@ -1262,26 +1271,31 @@ elif menu == "Customer Master":
                 return total
 
             for doc in filtered:
-                with st.expander(doc.id):
-                    ec1, ec2, ec3 = st.columns([3, 1, 1])
+                d = doc.to_dict()
+                with st.expander(f"{doc.id}  |  GST: {d.get('GstNo','')}"):
+                    ec1, ec2, ec3, ec4 = st.columns([2, 2, 1, 1])
                     if f"cm_edit_{doc.id}" not in st.session_state:
                         st.session_state[f"cm_edit_{doc.id}"] = doc.id
                     new_name = ec1.text_input("Name", key=f"cm_edit_{doc.id}", label_visibility="collapsed")
-                    if ec2.button("💾 Save", key=f"cm_save_{doc.id}"):
+                    new_gst  = ec2.text_input("GST",  value=d.get("GstNo",""), key=f"cm_gst_{doc.id}", label_visibility="collapsed")
+                    if ec3.button("💾 Save", key=f"cm_save_{doc.id}"):
                         new = new_name.strip().upper()
+                        gst = new_gst.strip().upper()
                         if new and new != doc.id:
                             with st.spinner(f"Renaming {doc.id} → {new} and updating all records..."):
                                 # Rename in customer_master
                                 db.collection("customer_master").document(doc.id).delete()
-                                db.collection("customer_master").document(new).set({"CustomerName": new})
+                                db.collection("customer_master").document(new).set({"CustomerName": new, "GstNo": gst})
                                 # Cascade to all collections
                                 updated = _cascade_customer_rename(doc.id, new)
                             _load_status_df.clear()
                             st.success(f"✅ Renamed to **{new}** — updated {updated} records across all collections")
                             st.rerun()
-                        elif new == doc.id:
-                            st.info("Name unchanged")
-                    if ec3.button("🗑️ Delete", key=f"cm_del_{doc.id}", type="secondary"):
+                        else:
+                            db.collection("customer_master").document(doc.id).update({"GstNo": gst})
+                            st.success("GST No. updated")
+                            st.rerun()
+                    if ec4.button("🗑️ Delete", key=f"cm_del_{doc.id}", type="secondary"):
                         db.collection("customer_master").document(doc.id).delete()
                         st.success(f"{doc.id} deleted")
                         st.rerun()
@@ -3718,6 +3732,413 @@ elif menu == "Yarn Inwards":
             st.dataframe(_yi_vdf[_yi_vcols].sort_values("Date", ascending=False), use_container_width=True, hide_index=True)
         else:
             st.info("No Yarn Inward records yet.")
+
+# ═════════════════════════════════════════════════════════
+#  JOB WORK RECEIVED
+# ═════════════════════════════════════════════════════════
+elif menu == "Job Work Received":
+    st.markdown('<div class="page-header"><h1>📨 Job Work Received</h1></div>', unsafe_allow_html=True)
+
+    def _jwr_get_next_challan() -> str:
+        max_no = 100
+        for doc in db.collection("job_work_received").stream():
+            val = str(doc.to_dict().get("ChallanNo", "")).strip()
+            if val.isdigit():
+                max_no = max(max_no, int(val))
+        return str(max_no + 1)
+
+    if "jwr_result"     not in st.session_state: st.session_state.jwr_result     = None
+    if "jwr_challan_no" not in st.session_state: st.session_state.jwr_challan_no = _jwr_get_next_challan()
+    if "jwr_lots"       not in st.session_state: st.session_state.jwr_lots       = []
+
+    tab_jwr_add, tab_jwr_view = st.tabs(["📝 Add Challan", "📋 View Records"])
+
+    with tab_jwr_add:
+        st.success(f"Challan No: **{st.session_state.jwr_challan_no}**")
+        st.markdown("#### Challan Details")
+        jh1, jh2, jh3, jh4 = st.columns(4)
+        with jh1:
+            jwr_date     = st.date_input("Date", value=date.today(), format="DD/MM/YYYY", key="jwr_date")
+            jwr_date_str = jwr_date.strftime("%Y-%m-%d")
+        with jh2:
+            jwr_customers = get_customer_list()
+            jwr_customer  = st.selectbox("Customer", jwr_customers, key="jwr_customer") if jwr_customers else st.text_input("Customer", key="jwr_customer_txt")
+            if not jwr_customers:
+                st.warning("Add a customer in Customer Master first")
+        with jh3:
+            jwr_cust_challan = st.text_input("Customer's Challan No", key="jwr_cust_challan")
+        with jh4:
+            jwr_vehicle = st.text_input("Vehicle No", key="jwr_vehicle")
+
+        st.divider()
+        st.markdown("#### Add Lot")
+        jl1, jl2 = st.columns(2)
+        with jl1:
+            jwr_lot_no  = st.text_input("Lot No", key="jwr_lot_no")
+            jwr_item    = st.text_input("Item",   key="jwr_item")
+            jwr_colour  = st.text_input("Colour", key="jwr_colour")
+        with jl2:
+            jwr_roll    = st.number_input("Roll", min_value=0,   value=None, placeholder="0",    key="jwr_roll")
+            jwr_qty     = st.number_input("Qty",  min_value=0.0, value=None, placeholder="0.00", step=0.5, key="jwr_qty")
+            jwr_process = st.text_input("Process", key="jwr_process")
+            jwr_diagsm  = st.text_input("Dia / GSM (optional)", key="jwr_diagsm")
+
+        if st.button("➕ Add Lot to Challan", key="jwr_add_lot"):
+            if not jwr_lot_no.strip():
+                st.error("Enter a Lot No")
+            elif not (jwr_qty or 0) > 0:
+                st.error("Enter Quantity")
+            else:
+                st.session_state.jwr_lots.append({
+                    "LotNo":   jwr_lot_no.strip().upper(),
+                    "Item":    jwr_item.strip(),
+                    "Colour":  jwr_colour.strip(),
+                    "Roll":    int(jwr_roll or 0),
+                    "Qnty":    float(jwr_qty or 0),
+                    "Process": jwr_process.strip(),
+                    "DiaGsm":  jwr_diagsm.strip(),
+                })
+                st.rerun()
+
+        if st.session_state.jwr_lots:
+            st.markdown("#### Lots in this Challan")
+            st.dataframe(pd.DataFrame(st.session_state.jwr_lots), use_container_width=True, hide_index=True)
+            jwr_rm_cols = st.columns(len(st.session_state.jwr_lots))
+            for i, lot in enumerate(st.session_state.jwr_lots):
+                if jwr_rm_cols[i].button(f"❌ {lot['LotNo']}", key=f"jwr_rm_{i}"):
+                    st.session_state.jwr_lots.pop(i)
+                    st.rerun()
+            st.divider()
+            if st.button("💾 Save Challan", type="primary", key="jwr_save"):
+                if not jwr_customer:
+                    st.error("Select a Customer")
+                else:
+                    challan_no = st.session_state.jwr_challan_no
+                    header = {
+                        "ChallanNo":         challan_no,
+                        "Date":              jwr_date_str,
+                        "CustomerName":      jwr_customer,
+                        "CustomerChallanNo": jwr_cust_challan.strip(),
+                        "VehicleNo":         jwr_vehicle.strip(),
+                    }
+                    with st.spinner("Saving..."):
+                        for i, lot in enumerate(st.session_state.jwr_lots):
+                            db.collection("job_work_received").document(f"{challan_no}_{lot['LotNo']}_{i}").set({**header, **lot})
+                    st.session_state.jwr_result     = {"challan_no": challan_no, "n_lots": len(st.session_state.jwr_lots)}
+                    st.session_state.jwr_challan_no = str(int(challan_no) + 1)
+                    st.session_state.jwr_lots       = []
+                    st.session_state.pop("_jwr_view_rows", None)
+                    st.rerun()
+        else:
+            st.info("No lots added yet — use the form above to add lots to this challan.")
+
+        if st.session_state.jwr_result:
+            res = st.session_state.jwr_result
+            st.success(f"✅ Challan **{res['challan_no']}** saved with {res['n_lots']} lot(s)")
+
+    with tab_jwr_view:
+        _jwrv_h, _jwrv_r = st.columns([5, 1])
+        with _jwrv_r:
+            if st.button("🔄 Refresh", key="jwr_view_refresh", use_container_width=True):
+                st.session_state.pop("_jwr_view_rows", None)
+        if "_jwr_view_rows" not in st.session_state:
+            _raw = []
+            for doc in db.collection("job_work_received").stream():
+                _d = doc.to_dict(); _d["Date"] = _fmt_date(_d.get("Date",""))
+                _raw.append(_d)
+            st.session_state["_jwr_view_rows"] = _raw
+        jwr_rows = st.session_state["_jwr_view_rows"]
+        if jwr_rows:
+            _jwr_vdf = pd.DataFrame(jwr_rows)
+            _jwr_want = ["ChallanNo","Date","CustomerName","CustomerChallanNo","VehicleNo","LotNo","Item","Colour","Roll","Qnty","Process","DiaGsm"]
+            _jwr_vcols = [c for c in _jwr_want if c in _jwr_vdf.columns]
+            _jwr_vdf2 = _jwr_vdf[_jwr_vcols].copy()
+            _jwr_vdf2["_s"] = pd.to_numeric(_jwr_vdf2["ChallanNo"], errors="coerce")
+            st.dataframe(_jwr_vdf2.sort_values("_s", ascending=False).drop(columns=["_s"]), use_container_width=True, hide_index=True)
+        else:
+            st.info("No Job Work Received records yet.")
+
+# ═════════════════════════════════════════════════════════
+#  JOB WORK DISPATCH
+# ═════════════════════════════════════════════════════════
+elif menu == "Job Work Dispatch":
+    st.markdown('<div class="page-header"><h1>📤 Job Work Dispatch</h1></div>', unsafe_allow_html=True)
+
+    def _jwd_get_next_challan() -> str:
+        max_no = 100
+        for doc in db.collection("job_work_dispatch").stream():
+            val = str(doc.to_dict().get("ChallanNo", "")).strip()
+            if val.isdigit():
+                max_no = max(max_no, int(val))
+        return str(max_no + 1)
+
+    def _jwd_build_challan_html(header: dict, lots: list) -> str:
+        raw_date  = header.get("Date", "")
+        disp_date = _fmt_date(raw_date)
+        total_roll = 0
+        total_qty  = 0.0
+        lot_rows_html = ""
+        for i, lot in enumerate(lots, 1):
+            bg = "" if i % 2 == 0 else "background:#f9f9f9;"
+            try: total_roll += int(lot.get("Roll", 0) or 0)
+            except Exception: pass
+            try: total_qty  += float(lot.get("Qnty", 0) or 0)
+            except Exception: pass
+            lot_rows_html += f"""
+            <tr style="{bg}">
+              <td style="text-align:center">{i}</td>
+              <td>{lot.get("LotNo","")}</td>
+              <td>{lot.get("Item","")}</td>
+              <td>{lot.get("Colour","")}</td>
+              <td style="text-align:center">{lot.get("Roll","")}</td>
+              <td style="text-align:right">{lot.get("Qnty","")}</td>
+              <td>{lot.get("Process","")}</td>
+              <td>{lot.get("CustomerChallanNo","")}</td>
+            </tr>"""
+        grand_row = f"""
+            <tr style="background:#dce6f7;font-weight:bold;border-top:2px solid #1a3c6e;">
+              <td colspan="4" style="text-align:right;padding:5px 8px;">GRAND TOTAL</td>
+              <td style="text-align:center;padding:5px 8px;">{total_roll}</td>
+              <td style="text-align:right;padding:5px 8px;">{round(total_qty,2)}</td>
+              <td colspan="2"></td>
+            </tr>"""
+        return f"""<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+*{{box-sizing:border-box;margin:0;padding:0}}
+body{{font-family:Arial,sans-serif;font-size:10pt;color:#111;padding:8mm 10mm}}
+.print-btn{{background:#1a3c6e;color:white;border:none;padding:8px 24px;font-size:11pt;cursor:pointer;border-radius:4px;margin-bottom:10px;display:block}}
+@media print{{.print-btn{{display:none!important}}}}
+.header-box{{border:1.5px solid #333;margin-bottom:8px}}
+.co-name{{text-align:center;font-size:14pt;font-weight:bold;padding:6px 8px;border-bottom:1px solid #333}}
+.challan-title{{text-align:center;font-size:11pt;font-weight:bold;padding:4px 8px;border-bottom:1px solid #333}}
+.hdr-table{{width:100%;border-collapse:collapse;font-size:9.5pt}}
+.hdr-table td{{padding:3px 8px}}
+.lbl{{font-weight:bold;width:110px}}
+.lots-table{{width:100%;border-collapse:collapse;font-size:9.5pt;margin-top:6px}}
+.lots-table th,.lots-table td{{border:1px solid #aaa;padding:4px 6px}}
+.lots-table thead tr{{background:#1a3c6e;color:white}}
+</style></head><body>
+<button class="print-btn" onclick="window.print()">🖨️ Print Challan</button>
+<div class="header-box">
+  <div class="co-name">LOVELY KNITFAB PVT LTD</div>
+  <div class="challan-title">JOB WORK CHALLAN (DISPATCH)</div>
+  <table class="hdr-table">
+    <tr><td class="lbl">Challan No</td><td>{header.get("ChallanNo","")}</td><td class="lbl">Date</td><td>{disp_date}</td></tr>
+    <tr><td class="lbl">Customer</td><td>{header.get("CustomerName","")}</td><td class="lbl">GST No</td><td>{header.get("CustomerGstNo","") or "—"}</td></tr>
+    <tr><td class="lbl">Vehicle No</td><td>{header.get("VehicleNo","")}</td><td class="lbl"></td><td></td></tr>
+  </table>
+</div>
+<table class="lots-table">
+  <thead><tr><th>#</th><th>Lot No</th><th>Item</th><th>Colour</th><th>Roll</th><th>Qty</th><th>Process</th><th>Cust. Challan No</th></tr></thead>
+  <tbody>{lot_rows_html}{grand_row}</tbody>
+</table>
+</body></html>"""
+
+    if "jwd_result"     not in st.session_state: st.session_state.jwd_result     = None
+    if "jwd_challan_no" not in st.session_state: st.session_state.jwd_challan_no = _jwd_get_next_challan()
+    if "jwd_lots"       not in st.session_state: st.session_state.jwd_lots       = []
+
+    tab_jwd_add, tab_jwd_view, tab_jwd_print = st.tabs(["📝 Add Challan", "📋 View Records", "🖨️ Print Challan"])
+
+    with tab_jwd_add:
+        st.success(f"Challan No: **{st.session_state.jwd_challan_no}**")
+        st.markdown("#### Challan Details")
+        dh1, dh2 = st.columns(2)
+        with dh1:
+            jwd_date     = st.date_input("Date", value=date.today(), format="DD/MM/YYYY", key="jwd_date")
+            jwd_date_str = jwd_date.strftime("%Y-%m-%d")
+        with dh2:
+            jwd_vehicle = st.text_input("Vehicle No", key="jwd_vehicle")
+
+        jwd_customers = get_customer_list()
+        jwd_customer  = st.selectbox("Customer", jwd_customers, key="jwd_customer") if jwd_customers else ""
+        if not jwd_customers:
+            st.warning("Add a customer in Customer Master first")
+
+        # Refresh pending-lot cache when customer changes
+        if st.session_state.get("_jwd_cached_cust") != jwd_customer:
+            for _k in ["_jwd_recv_docs", "_jwd_disp_docs", "_jwd_cached_cust"]:
+                st.session_state.pop(_k, None)
+
+        st.divider()
+        st.markdown("#### Add Lot")
+
+        available_lots = {}
+        if jwd_customer:
+            if "_jwd_recv_docs" not in st.session_state:
+                _raw = {d.id: d.to_dict() for d in db.collection("job_work_received").where("CustomerName","==",jwd_customer).stream()}
+                st.session_state["_jwd_recv_docs"]   = _raw
+                st.session_state["_jwd_disp_docs"]   = [d.to_dict() for d in db.collection("job_work_dispatch").where("CustomerName","==",jwd_customer).stream()]
+                st.session_state["_jwd_cached_cust"] = jwd_customer
+            recv_docs = st.session_state["_jwd_recv_docs"]
+            disp_docs = st.session_state["_jwd_disp_docs"]
+
+            dispatched_by_recv = {}
+            for d in disp_docs:
+                ref = d.get("ReceivedDocId","").strip()
+                if ref:
+                    dispatched_by_recv[ref] = dispatched_by_recv.get(ref, 0.0) + float(d.get("Qnty",0) or 0)
+
+            for doc_id, d in recv_docs.items():
+                sent    = float(d.get("Qnty",0) or 0)
+                done    = dispatched_by_recv.get(doc_id, 0.0)
+                pending = round(sent - done, 3)
+                if pending > 0.001:
+                    available_lots[doc_id] = {**d, "_pending_qty": pending, "_dispatched": done}
+
+        if jwd_customer and not available_lots:
+            st.info("No pending lots for this customer.")
+        elif available_lots:
+            lot_labels = {
+                doc_id: (f"{d.get('LotNo','')}  |  {d.get('Item','')}  |  {d.get('Colour','')}  |  "
+                         f"Received: {d.get('Qnty','')}  |  Pending: {d['_pending_qty']}")
+                for doc_id, d in available_lots.items()
+            }
+            selected_doc_id = st.selectbox("Select Lot (from Job Work Received)",
+                                            options=list(lot_labels.keys()),
+                                            format_func=lambda k: lot_labels[k],
+                                            key="jwd_lot_select")
+            selected_lot = available_lots[selected_doc_id]
+            pending_qty  = selected_lot["_pending_qty"]
+
+            st.info(f"**Lot {selected_lot.get('LotNo','')}** — Received: **{selected_lot.get('Qnty','')} kg**  |  "
+                    f"Already dispatched: **{selected_lot['_dispatched']} kg**  |  Pending: **{pending_qty} kg**")
+
+            dl1, dl2 = st.columns(2)
+            with dl1:
+                st.text_input("Lot No",  value=selected_lot.get("LotNo",""),   disabled=True)
+                st.text_input("Item",    value=selected_lot.get("Item",""),    disabled=True)
+                st.text_input("Colour",  value=selected_lot.get("Colour",""),  disabled=True)
+                st.text_input("Process", value=selected_lot.get("Process",""), disabled=True)
+            with dl2:
+                st.text_input("Pending Qty", value=str(pending_qty), disabled=True)
+                jwd_disp_roll = st.number_input("Dispatched Roll", min_value=0,   value=None, placeholder="0",    key="jwd_disp_roll")
+                jwd_disp_qty  = st.number_input("Dispatched Qty",  min_value=0.0, value=None, placeholder="0.00", step=0.5, key="jwd_disp_qty")
+                jwd_remarks   = st.text_input("Remarks (optional)", key="jwd_remarks")
+
+                disp_qty_val = float(jwd_disp_qty or 0)
+                if disp_qty_val > pending_qty > 0:
+                    st.error(f"⚠️ Dispatched Qty ({disp_qty_val}) exceeds Pending Qty ({pending_qty}).")
+
+            if st.button("➕ Add Lot to Challan", key="jwd_add_lot"):
+                if disp_qty_val <= 0:
+                    st.error("Enter Dispatched Qty")
+                elif disp_qty_val > pending_qty:
+                    st.error(f"⚠️ Cannot add — Dispatched Qty exceeds Pending Qty ({pending_qty}).")
+                else:
+                    st.session_state.jwd_lots.append({
+                        "LotNo":             selected_lot.get("LotNo",""),
+                        "Item":              selected_lot.get("Item",""),
+                        "Colour":            selected_lot.get("Colour",""),
+                        "Process":           selected_lot.get("Process",""),
+                        "Roll":              int(jwd_disp_roll or 0),
+                        "Qnty":              disp_qty_val,
+                        "Remarks":           jwd_remarks.strip(),
+                        "CustomerChallanNo": selected_lot.get("CustomerChallanNo",""),
+                        "ReceivedDocId":     selected_doc_id,
+                    })
+                    st.rerun()
+
+        if st.session_state.jwd_lots:
+            st.markdown("#### Lots in this Challan")
+            st.dataframe(pd.DataFrame(st.session_state.jwd_lots)[
+                ["LotNo","Item","Colour","Roll","Qnty","Process","CustomerChallanNo","Remarks"]
+            ], use_container_width=True, hide_index=True)
+            jwd_rm_cols = st.columns(len(st.session_state.jwd_lots))
+            for i, lot in enumerate(st.session_state.jwd_lots):
+                if jwd_rm_cols[i].button(f"❌ {lot['LotNo']}", key=f"jwd_rm_{i}"):
+                    st.session_state.jwd_lots.pop(i)
+                    st.rerun()
+            st.divider()
+            if st.button("💾 Save Challan", type="primary", key="jwd_save"):
+                if not jwd_customer:
+                    st.error("Select a Customer")
+                else:
+                    challan_no = st.session_state.jwd_challan_no
+                    cust_doc = db.collection("customer_master").document(jwd_customer).get()
+                    cust_gst = cust_doc.to_dict().get("GstNo","") if cust_doc.exists else ""
+                    header = {
+                        "ChallanNo":     challan_no,
+                        "Date":          jwd_date_str,
+                        "CustomerName":  jwd_customer,
+                        "CustomerGstNo": cust_gst,
+                        "VehicleNo":     jwd_vehicle.strip(),
+                    }
+                    with st.spinner("Saving..."):
+                        for i, lot in enumerate(st.session_state.jwd_lots):
+                            db.collection("job_work_dispatch").document(f"{challan_no}_{lot['LotNo']}_{i}").set({**header, **lot})
+                        challan_html = _jwd_build_challan_html(header, st.session_state.jwd_lots)
+                    st.session_state.jwd_result     = {"challan_no": challan_no, "challan_html": challan_html}
+                    st.session_state.jwd_challan_no = str(int(challan_no) + 1)
+                    st.session_state.jwd_lots       = []
+                    for _k in ["_jwd_recv_docs", "_jwd_disp_docs", "_jwd_cached_cust", "_jwd_view_rows"]:
+                        st.session_state.pop(_k, None)
+                    st.rerun()
+        else:
+            if jwd_customer:
+                st.info("No lots added yet — select a lot above and click ➕ Add Lot.")
+
+        if st.session_state.jwd_result:
+            res = st.session_state.jwd_result
+            st.success(f"✅ Challan **{res['challan_no']}** saved — click Print inside the challan below")
+            import streamlit.components.v1 as _jwd_cv1
+            _jwd_cv1.html(res["challan_html"], height=700, scrolling=True)
+
+    with tab_jwd_view:
+        _jwdv_h, _jwdv_r = st.columns([5, 1])
+        with _jwdv_r:
+            if st.button("🔄 Refresh", key="jwd_view_refresh", use_container_width=True):
+                st.session_state.pop("_jwd_view_rows", None)
+        if "_jwd_view_rows" not in st.session_state:
+            _raw = []
+            for doc in db.collection("job_work_dispatch").stream():
+                _d = doc.to_dict(); _d["Date"] = _fmt_date(_d.get("Date",""))
+                _raw.append(_d)
+            st.session_state["_jwd_view_rows"] = _raw
+        jwd_rows = st.session_state["_jwd_view_rows"]
+        if jwd_rows:
+            _jwd_vdf = pd.DataFrame(jwd_rows)
+            _jwd_want = ["ChallanNo","Date","CustomerName","VehicleNo","LotNo","Item","Colour","Roll","Qnty","Process","CustomerChallanNo","Remarks"]
+            _jwd_vcols = [c for c in _jwd_want if c in _jwd_vdf.columns]
+            _jwd_vdf2 = _jwd_vdf[_jwd_vcols].copy()
+            _jwd_vdf2["_s"] = pd.to_numeric(_jwd_vdf2["ChallanNo"], errors="coerce")
+            st.dataframe(_jwd_vdf2.sort_values("_s", ascending=False).drop(columns=["_s"]), use_container_width=True, hide_index=True)
+        else:
+            st.info("No Job Work Dispatch records yet.")
+
+    with tab_jwd_print:
+        st.markdown("#### 🖨️ Print / Reprint Challan")
+        st.caption("Enter a dispatch challan number to regenerate it for reprinting.")
+        prc1, prc2 = st.columns([2, 1])
+        with prc1:
+            jwd_print_cn = st.text_input("Challan Number", placeholder="e.g. 101", key="jwd_print_cn")
+        with prc2:
+            st.markdown("<br>", unsafe_allow_html=True)
+            jwd_print_btn = st.button("Generate", type="primary", key="jwd_print_btn")
+
+        if jwd_print_btn and jwd_print_cn.strip():
+            ch = jwd_print_cn.strip()
+            with st.spinner(f"Fetching challan {ch}..."):
+                ch_docs = [d.to_dict() for d in db.collection("job_work_dispatch")
+                           .where("ChallanNo", "==", ch).stream()]
+            if not ch_docs:
+                st.error(f"No records found for Challan No **{ch}**")
+            else:
+                first = ch_docs[0]
+                reprint_header = {
+                    "ChallanNo":     first.get("ChallanNo", ch),
+                    "Date":          first.get("Date",""),
+                    "CustomerName":  first.get("CustomerName",""),
+                    "CustomerGstNo": first.get("CustomerGstNo",""),
+                    "VehicleNo":     first.get("VehicleNo",""),
+                }
+                lots_sorted  = sorted(ch_docs, key=lambda d: str(d.get("LotNo","")))
+                lot_keys     = ["LotNo","Item","Colour","Roll","Qnty","Process","CustomerChallanNo","Remarks"]
+                reprint_lots = [{k: d.get(k,"") for k in lot_keys} for d in lots_sorted]
+
+                challan_html = _jwd_build_challan_html(reprint_header, reprint_lots)
+                st.success(f"Challan **{ch}** — {len(reprint_lots)} lot(s)  |  Customer: **{first.get('CustomerName','')}**")
+                import streamlit.components.v1 as _jwd_cv1r
+                _jwd_cv1r.html(challan_html, height=700, scrolling=True)
 
 # ═════════════════════════════════════════════════════════
 elif menu == "Reports":
