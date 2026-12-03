@@ -350,12 +350,14 @@ with st.sidebar:
         ("🚫", "Cancel Shoot Order"),
         ("✏️", "Edit Yarn Outwards"),
         ("✏️", "Edit Yarn Inwards"),
-        ("💾", "Data Backup"),
     ]
     with st.expander("✏️  Edits",
                      expanded=st.session_state.page in [p for _,p in _EDITS]):
         for icon, page in _EDITS:
             _nav(icon, page, page)
+
+    st.markdown("<div style='height:6px'></div>", unsafe_allow_html=True)
+    _nav("💾", "Data Backup", "Data Backup")
 
     st.markdown("<div style='height:6px'></div>", unsafe_allow_html=True)
     # Import Data nav hidden — backend code preserved at elif menu == "Import Data"
