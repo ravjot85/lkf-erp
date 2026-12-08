@@ -3907,9 +3907,17 @@ elif menu == "Job Work Dispatch":
             </tr>"""
         return f"""<!DOCTYPE html><html><head><meta charset="utf-8"><style>
 *{{box-sizing:border-box;margin:0;padding:0}}
-body{{font-family:Arial,sans-serif;font-size:10pt;color:#111;padding:8mm 10mm}}
+html, body {{ height: 100%; }}
+body{{
+  font-family:Arial,sans-serif;font-size:10pt;color:#111;
+  padding:8mm 10mm;
+  display:flex;flex-direction:column;min-height:277mm;
+}}
 .print-btn{{background:#1a3c6e;color:white;border:none;padding:8px 24px;font-size:11pt;cursor:pointer;border-radius:4px;margin-bottom:10px;display:block}}
-@media print{{.print-btn{{display:none!important}}}}
+@media print{{
+  .print-btn{{display:none!important}}
+  body{{padding:6mm 8mm;min-height:277mm}}
+}}
 .header-box{{border:1.5px solid #333;margin-bottom:8px}}
 .lh-row{{display:flex;justify-content:space-between;align-items:flex-start;padding:5px 10px;border-bottom:1px solid #ccc}}
 .co-name{{text-align:center;font-size:14pt;font-weight:bold;padding:6px 8px;border-bottom:1px solid #333}}
@@ -3919,9 +3927,11 @@ body{{font-family:Arial,sans-serif;font-size:10pt;color:#111;padding:8mm 10mm}}
 .hdr-table{{width:100%;border-collapse:collapse;font-size:9.5pt}}
 .hdr-table td{{padding:3px 8px}}
 .lbl{{font-weight:bold;width:110px}}
-.lots-table{{width:100%;border-collapse:collapse;font-size:9.5pt;margin-top:6px}}
+.table-wrap{{flex:1;display:flex;flex-direction:column;border:1px solid #999}}
+.lots-table{{width:100%;border-collapse:collapse;font-size:9.5pt;flex:1}}
 .lots-table th,.lots-table td{{border:1px solid #aaa;padding:4px 6px}}
 .lots-table thead tr{{background:#1a3c6e;color:white}}
+.lots-table tr.filler td{{border-left:none;border-right:none}}
 </style></head><body>
 <button class="print-btn" onclick="window.print()">🖨️ Print Challan</button>
 <div class="header-box">
@@ -3942,10 +3952,16 @@ body{{font-family:Arial,sans-serif;font-size:10pt;color:#111;padding:8mm 10mm}}
     <tr><td class="lbl">Vehicle No</td><td>{header.get("VehicleNo","")}</td><td class="lbl"></td><td></td></tr>
   </table>
 </div>
+<div class="table-wrap">
 <table class="lots-table">
   <thead><tr><th>#</th><th>Lot No</th><th>Item</th><th>Colour</th><th>Roll</th><th>Qty</th><th>Process</th><th>Cust. Challan No</th></tr></thead>
-  <tbody>{lot_rows_html}{grand_row}</tbody>
+  <tbody>
+    {lot_rows_html}
+    <tr class="filler"><td colspan="8" style="height:100%;"></td></tr>
+    {grand_row}
+  </tbody>
 </table>
+</div>
 </body></html>"""
 
     if "jwd_result"     not in st.session_state: st.session_state.jwd_result     = None
