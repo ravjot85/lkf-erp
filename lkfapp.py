@@ -3911,7 +3911,10 @@ body{{font-family:Arial,sans-serif;font-size:10pt;color:#111;padding:8mm 10mm}}
 .print-btn{{background:#1a3c6e;color:white;border:none;padding:8px 24px;font-size:11pt;cursor:pointer;border-radius:4px;margin-bottom:10px;display:block}}
 @media print{{.print-btn{{display:none!important}}}}
 .header-box{{border:1.5px solid #333;margin-bottom:8px}}
+.lh-row{{display:flex;justify-content:space-between;align-items:flex-start;padding:5px 10px;border-bottom:1px solid #ccc}}
 .co-name{{text-align:center;font-size:14pt;font-weight:bold;padding:6px 8px;border-bottom:1px solid #333}}
+.co-addr{{text-align:center;font-size:10pt;padding:1px 0}}
+.co-addr-last{{border-bottom:1px solid #ccc;padding-bottom:4px}}
 .challan-title{{text-align:center;font-size:11pt;font-weight:bold;padding:4px 8px;border-bottom:1px solid #333}}
 .hdr-table{{width:100%;border-collapse:collapse;font-size:9.5pt}}
 .hdr-table td{{padding:3px 8px}}
@@ -3922,7 +3925,16 @@ body{{font-family:Arial,sans-serif;font-size:10pt;color:#111;padding:8mm 10mm}}
 </style></head><body>
 <button class="print-btn" onclick="window.print()">🖨️ Print Challan</button>
 <div class="header-box">
+  <div class="lh-row">
+    <div>
+      <div>GSTIN No : &nbsp;03AAECL9162H1ZI</div>
+      <div>PAN No &nbsp;&nbsp;&nbsp;: &nbsp;AAECL9162H</div>
+    </div>
+    <div>Phone : 98766-82001</div>
+  </div>
   <div class="co-name">LOVELY KNITFAB PVT LTD</div>
+  <div class="co-addr">HB NO.85, VILL. KASABAD</div>
+  <div class="co-addr co-addr-last">LUDHIANA</div>
   <div class="challan-title">JOB WORK CHALLAN (DISPATCH)</div>
   <table class="hdr-table">
     <tr><td class="lbl">Challan No</td><td>{header.get("ChallanNo","")}</td><td class="lbl">Date</td><td>{disp_date}</td></tr>
