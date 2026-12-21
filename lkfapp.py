@@ -1225,21 +1225,30 @@ elif menu == "Customer Master":
     st.markdown('<div class="page-header"><h1>👥 Customer Master</h1></div>', unsafe_allow_html=True)
     action = st.radio("Action", ["Add Customer", "View / Edit / Delete"], horizontal=True)
 
+    def _valid_mobile(s: str) -> bool:
+        return s == "" or (s.isdigit() and len(s) == 10)
+
     if action == "Add Customer":
-        cmc1, cmc2 = st.columns(2)
+        cmc1, cmc2, cmc3 = st.columns(3)
         with cmc1:
             name = st.text_input("Customer Name *")
         with cmc2:
             customer_gst = st.text_input("GST No. (optional)")
+        with cmc3:
+            customer_contact = st.text_input("Contact No. (optional)", max_chars=10, placeholder="10-digit mobile")
         if st.button("Save Customer"):
-            if name.strip():
+            contact = customer_contact.strip()
+            if not name.strip():
+                st.error("Enter a customer name")
+            elif not _valid_mobile(contact):
+                st.error("Contact No. must be exactly 10 digits")
+            else:
                 db.collection("customer_master").document(name.upper()).set({
                     "CustomerName": name.upper(),
                     "GstNo":        customer_gst.strip().upper(),
+                    "ContactNo":    contact,
                 })
                 st.success("Customer saved")
-            else:
-                st.error("Enter a customer name")
     else:
         docs = list(db.collection("customer_master").stream())
         if not docs:
@@ -1275,30 +1284,34 @@ elif menu == "Customer Master":
 
             for doc in filtered:
                 d = doc.to_dict()
-                with st.expander(f"{doc.id}  |  GST: {d.get('GstNo','')}"):
-                    ec1, ec2, ec3, ec4 = st.columns([2, 2, 1, 1])
+                with st.expander(f"{doc.id}  |  GST: {d.get('GstNo','')}  |  Contact: {d.get('ContactNo','')}"):
+                    ec1, ec2, ec3, ec4, ec5 = st.columns([2, 2, 2, 1, 1])
                     if f"cm_edit_{doc.id}" not in st.session_state:
                         st.session_state[f"cm_edit_{doc.id}"] = doc.id
-                    new_name = ec1.text_input("Name", key=f"cm_edit_{doc.id}", label_visibility="collapsed")
-                    new_gst  = ec2.text_input("GST",  value=d.get("GstNo",""), key=f"cm_gst_{doc.id}", label_visibility="collapsed")
-                    if ec3.button("💾 Save", key=f"cm_save_{doc.id}"):
-                        new = new_name.strip().upper()
-                        gst = new_gst.strip().upper()
-                        if new and new != doc.id:
+                    new_name    = ec1.text_input("Name",    key=f"cm_edit_{doc.id}", label_visibility="collapsed")
+                    new_gst     = ec2.text_input("GST",     value=d.get("GstNo",""),     key=f"cm_gst_{doc.id}",     label_visibility="collapsed")
+                    new_contact = ec3.text_input("Contact", value=d.get("ContactNo",""), key=f"cm_contact_{doc.id}", label_visibility="collapsed", max_chars=10)
+                    if ec4.button("💾 Save", key=f"cm_save_{doc.id}"):
+                        new     = new_name.strip().upper()
+                        gst     = new_gst.strip().upper()
+                        contact = new_contact.strip()
+                        if not _valid_mobile(contact):
+                            st.error("Contact No. must be exactly 10 digits")
+                        elif new and new != doc.id:
                             with st.spinner(f"Renaming {doc.id} → {new} and updating all records..."):
                                 # Rename in customer_master
                                 db.collection("customer_master").document(doc.id).delete()
-                                db.collection("customer_master").document(new).set({"CustomerName": new, "GstNo": gst})
+                                db.collection("customer_master").document(new).set({"CustomerName": new, "GstNo": gst, "ContactNo": contact})
                                 # Cascade to all collections
                                 updated = _cascade_customer_rename(doc.id, new)
                             _load_status_df.clear()
                             st.success(f"✅ Renamed to **{new}** — updated {updated} records across all collections")
                             st.rerun()
                         else:
-                            db.collection("customer_master").document(doc.id).update({"GstNo": gst})
-                            st.success("GST No. updated")
+                            db.collection("customer_master").document(doc.id).update({"GstNo": gst, "ContactNo": contact})
+                            st.success("Details updated")
                             st.rerun()
-                    if ec4.button("🗑️ Delete", key=f"cm_del_{doc.id}", type="secondary"):
+                    if ec5.button("🗑️ Delete", key=f"cm_del_{doc.id}", type="secondary"):
                         db.collection("customer_master").document(doc.id).delete()
                         st.success(f"{doc.id} deleted")
                         st.rerun()

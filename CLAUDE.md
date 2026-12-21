@@ -50,7 +50,7 @@ Edits:    Edit PO | Edit Packing List | Delete Packing List |
 | `process_inward` | `{ChallanNo}_{LotNo}` | ChallanNo, Date, PartyName, VehicleNo, LotNo, OrderId, `Customer name`, Item, Colour, Process, SentRoll, SentQty, ReceivedRoll, ReceivedQty, ShortQty, ShortPct, Rate, Amount, Remarks, **ProcessOutDocId**, pdf_url |
 | `PackingListRaw` | `{RawId}` | RawId (auto-int), Date, OrderId, `Customer name`, Item, FabricDetails, AccessoryDetails, pdf_url |
 | `cancel_orders` | `{OrderId}_{Date}` | OrderId, Date, Customer, Item, Reason, Status (VALID/INVALID) |
-| `customer_master` | `{CustomerName}` (uppercase) | CustomerName, GstNo (optional) |
+| `customer_master` | `{CustomerName}` (uppercase) | CustomerName, GstNo (optional), ContactNo (optional, 10-digit mobile) |
 | `item_master` | `{ItemName}` (uppercase) | ItemName |
 | `processor_master` | `{ProcessorName}` (uppercase) | ProcessorName, GstNo |
 | `counters` | `po_order_id` | last_id (atomic int) |
