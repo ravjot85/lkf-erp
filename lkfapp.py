@@ -673,6 +673,7 @@ def _load_status_df():
     po_docs       = _stream("po")
     shoot_raw     = _stream("shoot_order")
     shoot_dates   = {d.get("OrderId",""): d.get("Date","") for d in shoot_raw if d.get("OrderId","")}
+    shoot_pdfs    = {d.get("OrderId",""): d.get("pdf_url","") for d in shoot_raw if d.get("OrderId","")}
     shoot_ids     = set(shoot_dates.keys())
     proc_out_raw  = _stream("process_out")
     proc_in_raw   = _stream("process_inward")
@@ -786,6 +787,7 @@ def _load_status_df():
             "PackedAccQty":   packed_acc,
             "Status":         status,
             "pdf_url":        d.get("pdf_url", ""),
+            "ShootPdfUrl":    shoot_pdfs.get(oid, ""),
             "image_drive_id": d.get("image_drive_id", ""),
             "image_url":      d.get("image", ""),
             "Accessory":      d.get("accessory", ""),
@@ -821,6 +823,7 @@ def _load_status_df():
             "PackedAccQty":   aqty,
             "Status":         "Dispatched",
             "pdf_url":        first.get("pdf_url", ""),
+            "ShootPdfUrl":    "",
             "image_drive_id": "",
             "image_url":      "",
             "Accessory":      "",
@@ -4334,13 +4337,13 @@ elif menu == "Reports":
             _pdf_cols_prod = ["Date","ShootDate","OrderId","CustomerPoNo","Category","Item","GSM",
                               "FabricQty","AccQty","FabricPrice","AccPrice","image_url"]
             _pdf_hdrs_prod = ["PO Date","Shoot Date","Order ID","Cust PO No","Category","Item","GSM",
-                              "Fabric Qty","Acc Qty","Fabric Price","Acc Price","Image"]
+                              "Fabric Qty","Acc Qty","Fabric Price","Acc Price","Shoot PDF"]
             _pdf_col_w_prod = [1.8*cm,1.8*cm,1.5*cm,2*cm,1.6*cm,2.8*cm,1*cm,1.6*cm,1.4*cm,1.6*cm,1.6*cm,2*cm]
 
             _pdf_cols_base = ["Date","OrderId","CustomerPoNo","Category","Item","GSM",
                               "FabricQty","AccQty","FabricPrice","AccPrice","image_url"]
             _pdf_hdrs_base = ["Date","Order ID","Cust PO No","Category","Item","GSM",
-                              "Fabric Qty","Acc Qty","Fabric Price","Acc Price","Image"]
+                              "Fabric Qty","Acc Qty","Fabric Price","Acc Price","PO PDF"]
             _pdf_col_w_base = [2*cm,1.5*cm,2*cm,1.8*cm,3.2*cm,1*cm,1.8*cm,1.6*cm,1.8*cm,1.8*cm,2.2*cm]
 
             _pdf_cols_disp = ["Date","DispatchDate","OrderId","CustomerPoNo","Category","Item","GSM",
@@ -4386,9 +4389,14 @@ elif menu == "Reports":
 
                 data_rows = [[Paragraph(h, hdr_s) for h in tbl_hdrs]]
                 for _, row in sec_df.sort_values("OrderId", ascending=False).iterrows():
-                    img_url  = str(row.get("image_url","") or "")
+                    if is_prod:
+                        link_url = str(row.get("ShootPdfUrl","") or "")
+                    elif is_disp:
+                        link_url = str(row.get("image_url","") or "")
+                    else:
+                        link_url = str(row.get("pdf_url","") or "")
                     img_cell = Paragraph(
-                        f'<link href="{img_url}"><u>View</u></link>' if img_url else "—", cell_s)
+                        f'<link href="{link_url}"><u>View</u></link>' if link_url else "—", cell_s)
                     base_cells = [
                         Paragraph(fmt_date(str(row.get("Date",""))),      cell_s),
                         Paragraph(str(row.get("OrderId","")),             cell_s),
@@ -4515,13 +4523,13 @@ elif menu == "Reports":
             dispatch_f  = _apply_cr_filter(dispatch_cdf)
 
             _base_cols     = ["Date","OrderId","CustomerPoNo","Category","Customer","Item","GSM",
-                              "FabricQty","AccQty","FabricPrice","AccPrice","Status","image_url"]
+                              "FabricQty","AccQty","FabricPrice","AccPrice","Status","pdf_url"]
             _prod_cols     = ["Date","ShootDate","OrderId","CustomerPoNo","Category","Customer","Item","GSM",
-                              "FabricQty","AccQty","FabricPrice","AccPrice","Status","image_url"]
+                              "FabricQty","AccQty","FabricPrice","AccPrice","Status","ShootPdfUrl"]
             _disp_cols     = ["Date","DispatchDate","OrderId","CustomerPoNo","Category","Customer","Item","GSM",
                               "FabricQty","AccQty","FabricPrice","AccPrice","Status","image_url"]
 
-            def show_section(label, sdf, cols):
+            def show_section(label, sdf, cols, link_col="image_url", link_label="Image", link_icon="🖼️"):
                 if sdf.empty:
                     return
                 st.markdown(f"**{label}** — Orders: {len(sdf)} | Qty: {int(sdf['FabricQty'].sum())} Kgs")
@@ -4530,12 +4538,14 @@ elif menu == "Reports":
                     sdf[c].sort_values("OrderId", ascending=False),
                     use_container_width=True, hide_index=True,
                     column_config={
-                        "image_url": st.column_config.LinkColumn("Image", display_text="🖼️ View"),
+                        link_col: st.column_config.LinkColumn(link_label, display_text=f"{link_icon} View"),
                     }
                 )
 
-            show_section("IN PRODUCTION", in_prod_f,  _prod_cols)
-            show_section("PENDING",       pending_f,  _base_cols)
+            show_section("IN PRODUCTION", in_prod_f,  _prod_cols,
+                         link_col="ShootPdfUrl", link_label="Shoot Order PDF", link_icon="📄")
+            show_section("PENDING",       pending_f,  _base_cols,
+                         link_col="pdf_url",     link_label="PO PDF",         link_icon="📄")
             if include_dispatched:
                 show_section("DISPATCHED", dispatch_f, _disp_cols)
 
