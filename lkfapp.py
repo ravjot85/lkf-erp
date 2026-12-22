@@ -695,10 +695,29 @@ def _load_status_df():
         pack_by_base.setdefault(base, []).append(row)
     pack_ids = set(pack_by_base.keys())
 
-    proc_out_party = {}
+    # PartyName + counts per OrderId — counts (not quantity) drive the
+    # "still with processor" check below, since ReceivedQty is routinely a
+    # bit less than sent Qnty (process wastage), which would otherwise look
+    # like an outstanding balance even after a lot is fully received back.
+    proc_out_party      = {}
+    proc_out_party_date = {}
+    proc_out_count      = {}
     for d in proc_out_raw:
-        proc_out_party[d.get("OrderId","")] = d.get("PartyName","")
+        oid_ = d.get("OrderId","")
+        if not oid_:
+            continue
+        proc_out_count[oid_] = proc_out_count.get(oid_, 0) + 1
+        dt_ = str(d.get("Date","") or "")
+        if oid_ not in proc_out_party_date or dt_ > proc_out_party_date[oid_]:
+            proc_out_party_date[oid_] = dt_
+            proc_out_party[oid_]      = d.get("PartyName","")
     proc_out_ids = set(proc_out_party.keys())
+
+    proc_in_count = {}
+    for d in proc_in_raw:
+        oid_ = d.get("OrderId","")
+        if oid_:
+            proc_in_count[oid_] = proc_in_count.get(oid_, 0) + 1
 
     def _parse_packed_qty(details_str):
         total = 0.0
@@ -730,6 +749,13 @@ def _load_status_df():
             packed_fabric = sum(_parse_packed_qty(r.get("FabricDetails",""))   for r in pack_rows)
             packed_acc    = sum(_parse_packed_qty(r.get("AccessoryDetails","")) for r in pack_rows)
             status = "Dispatched"
+        elif oid in proc_out_ids and proc_out_count.get(oid, 0) > proc_in_count.get(oid, 0):
+            # Sent out more times than received back — still with a processor,
+            # even if an earlier round already came back (e.g. re-sent for a
+            # second process). Checked before proc_in_ids so a re-send after
+            # a full receive isn't stuck showing the old "In House" status.
+            party  = proc_out_party.get(oid, "")
+            status = f"On Dyeing/Washing ({party})" if party else "On Dyeing/Washing"
         elif oid in proc_in_ids:
             status = "In House Finishing/Packing"
         elif oid in proc_out_ids:
