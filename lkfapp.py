@@ -282,10 +282,8 @@ _REPORTS = [
     "📋 All Orders",
     "🔵 Pending — STRIPE",
     "🟠 Pending — PLAIN",
-    "⚙️ In Production",
     "❌ Cancelled",
     "👤 Customer Report",
-    "👤 Customer Pending",
     "🔍 Pending Drill-Down",
     "📦 Pending by Item",
     "🔄 Processing Report",
@@ -4203,11 +4201,6 @@ elif menu == "Reports":
     df_active  = df[df["Status"] != "Cancelled"]   # cancelled excluded everywhere
     cancel_df  = df[df["Status"] == "Cancelled"]   # only for cancelled tab
     pending_df = df_active[df_active["Status"] == "Pending"]
-    prod_df    = df_active[
-        (df_active["Status"] == "Knitting") |
-        df_active["Status"].str.startswith("On Dyeing", na=False) |
-        (df_active["Status"] == "In House Finishing/Packing")
-    ]
 
     # ── Left-panel navigation ──
     rpt_type = st.session_state.get("rpt_sub", "📋 All Orders")
@@ -4243,206 +4236,6 @@ elif menu == "Reports":
      elif rpt_type == "🟠 Pending — PLAIN":
         data = pending_df[pending_df["Category"] == "PLAIN"].copy()
         _pending_report(data, "PLAIN",  "Oranges", "pp")
-
-     elif rpt_type == "⚙️ In Production":
-        # Category filter
-        cat_filter = st.radio(
-            "Category", ["ALL", "STRIPE", "PLAIN"],
-            horizontal=True, key="prod_cat_filter"
-        )
-
-        if cat_filter == "ALL":
-            cat_prod_df = prod_df.copy()
-        else:
-            cat_prod_df = prod_df[prod_df["Category"] == cat_filter].copy()
-
-        # Build On-Processing Qty per OrderId from process_out
-        proc_out_docs = db.collection("process_out").stream()
-        proc_out_qty  = {}
-        for d in proc_out_docs:
-            row = d.to_dict()
-            oid = str(row.get("OrderId","")).strip()
-            qty = float(row.get("Qnty", 0) or 0)
-            proc_out_qty[oid] = proc_out_qty.get(oid, 0.0) + qty
-
-        cat_prod_df["OnProcessingQty"] = cat_prod_df["OrderId"].map(
-            lambda x: int(proc_out_qty.get(str(x), 0))
-        )
-
-        # KPI tiles for filtered set
-        knit_df    = cat_prod_df[cat_prod_df["Status"] == "Knitting"]
-        dye_df     = cat_prod_df[cat_prod_df["Status"].str.startswith("On Dyeing", na=False)]
-        inhouse_df = cat_prod_df[cat_prod_df["Status"] == "In House Finishing/Packing"]
-
-        k1, k2, k3, k4 = st.columns(4)
-        k1.metric("Total In Production",        len(cat_prod_df),  f"{int(cat_prod_df['FabricQty'].sum()):,} qty")
-        k2.metric("🧶 Knitting",                 len(knit_df),      f"{int(knit_df['FabricQty'].sum()):,} qty")
-        k3.metric("🎨 On Dyeing/Washing",        len(dye_df),       f"{int(dye_df['FabricQty'].sum()):,} qty")
-        k4.metric("🏠 In House (Rcvd from Proc)",len(inhouse_df),   f"{int(inhouse_df['FabricQty'].sum()):,} qty")
-
-        st.markdown("---")
-
-        if cat_prod_df.empty:
-            st.info(f"No in-production orders for {cat_filter}")
-        else:
-            # ── Fetch shoot order dates ──
-            from datetime import datetime as _ipdt, date as _ipdate
-            so_date_map = {}
-            for _sd in db.collection("shoot_order").stream():
-                _sdd = _sd.to_dict()
-                _oid = str(_sdd.get("OrderId","")).strip()
-                _dt_raw = str(_sdd.get("Date","")).strip()
-                try:
-                    so_date_map[_oid] = _ipdt.strptime(_dt_raw, "%Y-%m-%d").date()
-                except Exception:
-                    pass
-
-            today = _ipdate.today()
-            cat_prod_df["ShootDate"] = cat_prod_df["OrderId"].astype(str).map(
-                lambda x: so_date_map.get(x, None))
-            cat_prod_df["DaysInProd"] = cat_prod_df["ShootDate"].apply(
-                lambda d: (today - d).days if d else None)
-
-            # ── Filters row ──
-            fc1, fc2 = st.columns([2, 1])
-            with fc1:
-                ip_search = st.text_input("🔍 Search Order ID", placeholder="e.g. 1001",
-                                          key="ip_search")
-            with fc2:
-                min_days = st.number_input("⏱ In production more than (days)",
-                                           min_value=0, value=None, placeholder="e.g. 25",
-                                           key="ip_min_days")
-
-            if ip_search.strip():
-                cat_prod_df = cat_prod_df[
-                    cat_prod_df["OrderId"].astype(str).str.contains(ip_search.strip(), na=False)
-                ]
-            if min_days is not None:
-                cat_prod_df = cat_prod_df[
-                    cat_prod_df["DaysInProd"].apply(lambda d: d is not None and d > min_days)
-                ]
-                if cat_prod_df.empty:
-                    st.info(f"No orders in production for more than {int(min_days)} days.")
-
-            disp_cols = ["OrderId", "Customer", "Item", "Category", "Date",
-                         "DaysInProd", "FabricQty", "OnProcessingQty", "Status"]
-            disp_cols = [c for c in disp_cols if c in cat_prod_df.columns]
-
-            from reportlab.platypus import HRFlowable
-            from datetime import datetime as _iprdt
-
-            st.markdown(f"**In Production — {cat_filter}  —  {len(cat_prod_df)} orders  |  "
-                        f"Total Fabric Qty: {int(cat_prod_df['FabricQty'].sum()):,}  |  "
-                        f"Total On Processing: {int(cat_prod_df['OnProcessingQty'].sum()):,}**")
-            st.caption("Click a row to open the corresponding Shoot Order PDF.")
-
-            # ── Export to PDF ──
-            def _build_inprod_pdf(df_export, cat, min_d):
-                buf  = io.BytesIO()
-                doc  = SimpleDocTemplate(buf, pagesize=A4,
-                                         topMargin=1.5*cm, bottomMargin=1.5*cm,
-                                         leftMargin=1.5*cm, rightMargin=1.5*cm)
-                styles = getSampleStyleSheet()
-                el     = []
-                # Header
-                el.append(Paragraph("LKF ERP", ParagraphStyle("t", parent=styles["Heading1"],
-                           fontSize=16, fontName="Helvetica-Bold", alignment=1, spaceAfter=4)))
-                el.append(Paragraph("IN PRODUCTION REPORT", ParagraphStyle("s", parent=styles["Heading2"],
-                           fontSize=13, alignment=1, spaceAfter=10)))
-                filter_txt = f"Category: {cat}"
-                if min_d: filter_txt += f"  |  More than {int(min_d)} days in production"
-                filter_txt += f"  |  Generated: {_iprdt.today().strftime('%d/%m/%Y')}"
-                el.append(Paragraph(filter_txt, ParagraphStyle("f", parent=styles["Normal"],
-                           fontSize=9, textColor=colors.HexColor("#888888"), spaceAfter=12)))
-
-                # Table
-                hdrs = ["Order ID","Customer","Item","Category","Date","Days","Fabric Qty","On Proc. Qty","Status"]
-                rows = [hdrs]
-                for _, r in df_export.sort_values("OrderId", ascending=False).iterrows():
-                    rows.append([
-                        str(r.get("OrderId","")),
-                        str(r.get("Customer","")),
-                        str(r.get("Item","")),
-                        str(r.get("Category","")),
-                        str(r.get("Date","")),
-                        str(r.get("DaysInProd","")) if r.get("DaysInProd") is not None else "—",
-                        str(int(r.get("FabricQty",0))),
-                        str(int(r.get("OnProcessingQty",0))),
-                        str(r.get("Status","")),
-                    ])
-                col_w = [1.8*cm, 3.5*cm, 3*cm, 1.8*cm, 2.2*cm, 1.5*cm, 2*cm, 2.2*cm, 3*cm]
-                t = Table(rows, colWidths=col_w, repeatRows=1)
-                t.setStyle(TableStyle([
-                    ("BACKGROUND",     (0,0),(-1,0),  colors.HexColor("#1a3c6e")),
-                    ("TEXTCOLOR",      (0,0),(-1,0),  colors.white),
-                    ("FONTNAME",       (0,0),(-1,0),  "Helvetica-Bold"),
-                    ("FONTNAME",       (0,1),(-1,-1), "Helvetica"),
-                    ("FONTSIZE",       (0,0),(-1,-1), 8),
-                    ("GRID",           (0,0),(-1,-1), 0.4, colors.grey),
-                    ("VALIGN",         (0,0),(-1,-1), "MIDDLE"),
-                    ("PADDING",        (0,0),(-1,-1), 4),
-                    ("ROWBACKGROUNDS", (0,1),(-1,-1), [colors.white, colors.HexColor("#f5f5f5")]),
-                ]))
-                el.append(t)
-
-                # Summary
-                el.append(Spacer(1, 0.5*cm))
-                summary = Table([[
-                    Paragraph(f"<b>Total Orders:</b> {len(df_export)}", styles["Normal"]),
-                    Paragraph(f"<b>Total Fabric Qty:</b> {int(df_export['FabricQty'].sum()):,}", styles["Normal"]),
-                    Paragraph(f"<b>Total On Processing:</b> {int(df_export['OnProcessingQty'].sum()):,}", styles["Normal"]),
-                ]], colWidths=[6*cm, 6*cm, 6*cm])
-                summary.setStyle(TableStyle([
-                    ("BOX", (0,0),(-1,-1), 0.5, colors.HexColor("#C4956A")),
-                    ("PADDING", (0,0),(-1,-1), 6),
-                ]))
-                el.append(summary)
-                doc.build(el)
-                return buf.getvalue()
-
-            if st.button("📄 Export to PDF", key="ip_export_pdf"):
-                with st.spinner("Generating PDF..."):
-                    pdf_bytes = _build_inprod_pdf(cat_prod_df, cat_filter, min_days)
-                    fname = f"InProduction_{cat_filter}_{_iprdt.today().strftime('%d%m%Y')}.pdf"
-                    st.download_button("⬇️ Download PDF", pdf_bytes, fname,
-                                       "application/pdf", key="ip_pdf_dl")
-
-            # Selectable dataframe
-            sel = st.dataframe(
-                cat_prod_df[disp_cols].sort_values("OrderId", ascending=False),
-                use_container_width=True, hide_index=True,
-                on_select="rerun", selection_mode="single-row",
-                key="ip_table_sel"
-            )
-
-            # ── Open Shoot Order PDF on row click ──
-            selected_rows = sel.selection.rows if hasattr(sel, "selection") else []
-            if selected_rows:
-                sel_idx  = selected_rows[0]
-                sel_oid  = str(cat_prod_df.sort_values("OrderId", ascending=False)
-                               .iloc[sel_idx]["OrderId"])
-                so_docs  = list(db.collection("shoot_order")
-                                .where("OrderId", "==", sel_oid).stream())
-                if so_docs:
-                    pdf_url = so_docs[0].to_dict().get("pdf_url", "")
-                    so_date = _fmt_date(so_docs[0].to_dict().get("Date", ""))
-                    if pdf_url:
-                        st.success(f"Order **{sel_oid}** — Shoot Date: {so_date}")
-                        st.markdown(f"[📄 Open Shoot Order PDF]({pdf_url})")
-                    else:
-                        st.warning(f"Shoot Order found for {sel_oid} but no PDF linked yet.")
-                else:
-                    st.info(f"No Shoot Order found for Order ID {sel_oid}")
-
-            if not ip_search.strip():
-                grp = cat_prod_df.groupby("Customer")["FabricQty"].sum().sort_values(ascending=False).reset_index()
-                grp.columns = ["Customer", "Qty"]
-                fig = px.bar(grp, x="Customer", y="Qty",
-                             title=f"In Production by Customer ({cat_filter})",
-                             color="Qty", color_continuous_scale="Greens")
-                fig.update_layout(height=280, margin=dict(t=40, b=60))
-                fig.update_xaxes(tickangle=45)
-                st.plotly_chart(fig, use_container_width=True)
 
      elif rpt_type == "❌ Cancelled":
         show_table(cancel_df, "Cancelled Orders")
@@ -4740,47 +4533,6 @@ elif menu == "Reports":
     # ══════════════════════════════════════════════════════
     #  CUSTOMER PENDING REPORT
     # ══════════════════════════════════════════════════════
-     elif rpt_type == "👤 Customer Pending":
-        st.markdown("### 👤 Customer Pending Report")
-
-        customers_list = get_customer_list()
-        cp_cust = st.selectbox("Select Customer", customers_list, index=None,
-                               placeholder="Choose customer...", key="cp_cust")
-
-        if cp_cust:
-            cust_key   = cp_cust.upper().strip().replace(" ", "")
-            cp_df      = pending_df[pending_df["CustomerNorm"] == cust_key].sort_values("OrderId", ascending=False)
-
-            if cp_df.empty:
-                st.info(f"No pending orders for **{cp_cust}**")
-            else:
-                st.success(f"**{len(cp_df)} pending orders** · **{int(cp_df['FabricQty'].sum()):,} KG total**")
-                st.divider()
-
-                for _, row in cp_df.iterrows():
-                    oid = str(row["OrderId"])
-                    po_doc = db.collection("po").document(oid).get()
-                    po_d   = po_doc.to_dict() if po_doc.exists else {}
-
-                    with st.expander(f"**{oid}**  |  {row['Item']}  |  {int(row['FabricQty']):,} KG  |  {row['Date']}", expanded=False):
-                        r1, r2 = st.columns(2)
-                        r1.markdown(f"**Category:** {row['Category']}")
-                        r1.markdown(f"**GSM:** {int(row['GSM']) if row['GSM'] else '—'}")
-                        r1.markdown(f"**Fabric Qty:** {int(row['FabricQty']):,} KG")
-                        r1.markdown(f"**Fabric Price:** ₹{int(row['FabricPrice'])}")
-                        r2.markdown(f"**Acc Qty:** {int(row['AccQty'])}")
-                        r2.markdown(f"**Acc Price:** ₹{int(row['AccPrice'])}")
-                        r2.markdown(f"**Customer PO No:** {po_d.get('customerpono','—')}")
-
-                        if po_d.get("coloursinstructions"):
-                            st.markdown(f"**Colours/Instructions:** {po_d['coloursinstructions']}")
-                        if po_d.get("accessory"):
-                            st.markdown(f"**Accessory Description:** {po_d['accessory']}")
-                        if row.get("pdf_url"):
-                            st.markdown(f"[📄 View PO PDF]({row['pdf_url']})")
-                        elif po_d.get("pdf_url"):
-                            st.markdown(f"[📄 View PO PDF]({po_d['pdf_url']})")
-
     # ══════════════════════════════════════════════════════
     #  DRILL-DOWN TAB
     # ══════════════════════════════════════════════════════
