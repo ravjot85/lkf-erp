@@ -112,8 +112,8 @@ button[kind="icon"] { display: none !important; }
     margin: -1rem -1rem 1rem;
     border-bottom: 2px solid #C4956A;
 }
-.sidebar-header h2 { color: #6B3F10 !important; margin:0; font-size:19px; }
-.sidebar-header p  { color: #9A6A40 !important; margin:2px 0 0; font-size:11px; letter-spacing:1.5px; text-transform:uppercase; }
+.sidebar-header h2 { color: #6B3F10 !important; margin:0; font-size:17px; font-weight:700; line-height:1.3; }
+.sidebar-header p  { color: #9A6A40 !important; margin:4px 0 0; font-size:11px; letter-spacing:1.5px; text-transform:uppercase; font-weight:600; }
 
 /* ── Page header — soft light beige ── */
 .page-header {
@@ -312,8 +312,8 @@ def _nav(icon, label, page, rpt=None):
 # ── Sidebar ──
 st.sidebar.markdown("""
 <div class="sidebar-header">
-    <h2>🧶 LKF ERP</h2>
-    <p>Lovely Knitfab</p>
+    <h2>🧶 Lovely Knitfab Pvt Ltd</h2>
+    <p>Complete ERP System</p>
 </div>
 """, unsafe_allow_html=True)
 
@@ -888,7 +888,7 @@ if menu == "Dashboard":
     st.markdown(f"""
     <div class="page-header">
         <div>
-            <h1>📊 Production Dashboard</h1>
+            <h1>📊 Dashboard</h1>
             <p>Lovely Knitfab &nbsp;·&nbsp; {_dt.today().strftime("%d %B %Y")}</p>
         </div>
         <div style="text-align:right; color:rgba(255,255,255,0.75); font-size:13px;">
