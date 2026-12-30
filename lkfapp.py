@@ -139,10 +139,10 @@ button[kind="icon"] { display: none !important; }
     border-left: 4px solid #C4956A;
     height: 100%;
 }
-.kpi-card.pending  { border-left-color: #D4A020; background: #FFFDF5; }
-.kpi-card.knitting { border-left-color: #5890D0; background: #F5F8FF; }
-.kpi-card.dyeing   { border-left-color: #58A848; background: #F5FFF5; }
-.kpi-card.inhouse  { border-left-color: #9068B0; background: #FAF5FF; }
+.kpi-card.pending  { border-left-color: #C9A227; background: #FFFBF0; }
+.kpi-card.knitting { border-left-color: #8B5E34; background: #FAF3EC; }
+.kpi-card.dyeing   { border-left-color: #6B4423; background: #F5EDE4; }
+.kpi-card.inhouse  { border-left-color: #A9754F; background: #FBF4ED; }
 .kpi-card.total    { border-left-color: #C4956A; background: #FFFAF5; }
 .kpi-label { color: #A08060; font-size: 11px; text-transform: uppercase; letter-spacing: 1px; margin: 0 0 6px; }
 .kpi-value { color: #3D2010; font-size: 30px; font-weight: 700; margin: 0 0 4px; line-height:1; }
@@ -1130,6 +1130,31 @@ if menu == "Dashboard":
         fig = pie_chart(prod_df, "Customer", "")
         if fig: st.plotly_chart(fig, use_container_width=True)
         else:   st.info("No orders in production")
+
+    # ── Monthly Dispatch Quantity ──
+    st.markdown("<br>", unsafe_allow_html=True)
+    st.markdown('<p class="section-header">Monthly Dispatch Quantity</p>', unsafe_allow_html=True)
+    disp_month_df = disp_df.copy()
+    disp_month_df["DispatchDateParsed"] = pd.to_datetime(
+        disp_month_df["DispatchDate"], format="%d/%m/%Y", errors="coerce")
+    disp_month_df = disp_month_df.dropna(subset=["DispatchDateParsed"])
+    if disp_month_df.empty:
+        st.info("No dispatched orders yet")
+    else:
+        disp_month_df["Month"] = disp_month_df["DispatchDateParsed"].dt.to_period("M")
+        monthly_grp = (disp_month_df.groupby("Month")["PackedFabricQty"].sum()
+                       .reset_index().sort_values("Month"))
+        monthly_grp["MonthLabel"] = monthly_grp["Month"].dt.strftime("%b %Y")
+        fig = px.bar(monthly_grp, x="MonthLabel", y="PackedFabricQty",
+                     text_auto=".0f", color_discrete_sequence=["#C4956A"])
+        fig.update_layout(
+            xaxis_title="", yaxis_title="Dispatched Qty (KG)",
+            margin=dict(t=10, b=10, l=10, r=10),
+            height=320,
+            paper_bgcolor="white",
+            plot_bgcolor="white",
+        )
+        st.plotly_chart(fig, use_container_width=True)
 
     # ── Summary tables in expanders ──
     st.markdown("<br>", unsafe_allow_html=True)
