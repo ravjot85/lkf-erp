@@ -657,6 +657,17 @@ def get_processor_list():
     return sorted(doc.id for doc in db.collection("processor_master").stream())
 
 
+def _parse_packed_qty(details_str):
+    total = 0.0
+    for line in (details_str or "").splitlines():
+        if ":" in line:
+            _, wstr = line.split(":", 1)
+            for w in wstr.split(","):
+                try: total += float(w.strip())
+                except: pass
+    return round(total, 2)
+
+
 # ═════════════════════════════════════════════════════════
 #  SHARED: build status dataframe (used by Dashboard + Reports)
 # ═════════════════════════════════════════════════════════
@@ -720,16 +731,6 @@ def _load_status_df():
         oid_ = d.get("OrderId","")
         if oid_:
             proc_in_count[oid_] = proc_in_count.get(oid_, 0) + 1
-
-    def _parse_packed_qty(details_str):
-        total = 0.0
-        for line in (details_str or "").splitlines():
-            if ":" in line:
-                _, wstr = line.split(":", 1)
-                for w in wstr.split(","):
-                    try: total += float(w.strip())
-                    except: pass
-        return round(total, 2)
 
     rows = []
     for d in po_docs:
@@ -832,6 +833,60 @@ def _load_status_df():
         })
 
     return pd.DataFrame(rows) if rows else pd.DataFrame()
+
+
+@st.cache_data(ttl=600, show_spinner=False)
+def _get_monthly_dispatch_totals():
+    """Dispatched-quantity totals per month, for the Dashboard chart.
+
+    Scanning all of PackingListRaw on every dashboard load just to redraw
+    bars for months that are already over was burning Firestore reads for
+    nothing. Past months are summarised once and cached in
+    app_cache/monthly_dispatch; only the current (still-in-progress) month
+    is ever queried fresh after that.
+    """
+    from datetime import datetime, timedelta
+
+    now         = datetime.now()
+    cur_month   = now.strftime("%Y-%m")
+    month_start = f"{cur_month}-01"
+    next_month_start = (now.replace(day=1) + timedelta(days=32)).replace(day=1).strftime("%Y-%m-%d")
+
+    cache_ref  = db.collection("app_cache").document("monthly_dispatch")
+    cache_snap = cache_ref.get()
+    cache_data = cache_snap.to_dict() if cache_snap.exists else None
+
+    if cache_data is None:
+        # First run ever: one-time full scan to build the historical
+        # baseline (excluding the current, still-open month). Every load
+        # after this only re-queries the current month.
+        totals = {}
+        for d in db.collection("PackingListRaw").stream():
+            data = d.to_dict()
+            ds   = str(data.get("Date","") or "")
+            if len(ds) >= 7 and ds[:7] != cur_month:
+                ym = ds[:7]
+                totals[ym] = totals.get(ym, 0.0) + _parse_packed_qty(data.get("FabricDetails",""))
+    else:
+        totals          = cache_data.get("totals", {})
+        last_live_month = cache_data.get("last_live_month")
+        last_live_qty   = cache_data.get("last_live_qty", 0.0)
+        if last_live_month and last_live_month != cur_month:
+            # That month has since ended — freeze its final total, no re-scan needed.
+            totals[last_live_month] = last_live_qty
+
+    # Current month is the only range queried fresh, every time.
+    live_qty = sum(
+        _parse_packed_qty(d.to_dict().get("FabricDetails",""))
+        for d in db.collection("PackingListRaw")
+                   .where("Date", ">=", month_start)
+                   .where("Date", "<", next_month_start)
+                   .stream()
+    )
+
+    cache_ref.set({"totals": totals, "last_live_month": cur_month, "last_live_qty": live_qty})
+
+    return {**totals, cur_month: live_qty}
 
 
 # ═════════════════════════════════════════════════════════
@@ -1134,17 +1189,14 @@ if menu == "Dashboard":
     # ── Monthly Dispatch Quantity ──
     st.markdown("<br>", unsafe_allow_html=True)
     st.markdown('<p class="section-header">Monthly Dispatch Quantity</p>', unsafe_allow_html=True)
-    disp_month_df = disp_df.copy()
-    disp_month_df["DispatchDateParsed"] = pd.to_datetime(
-        disp_month_df["DispatchDate"], format="%d/%m/%Y", errors="coerce")
-    disp_month_df = disp_month_df.dropna(subset=["DispatchDateParsed"])
-    if disp_month_df.empty:
+    monthly_totals = _get_monthly_dispatch_totals()
+    if not monthly_totals:
         st.info("No dispatched orders yet")
     else:
-        disp_month_df["Month"] = disp_month_df["DispatchDateParsed"].dt.to_period("M")
-        monthly_grp = (disp_month_df.groupby("Month")["PackedFabricQty"].sum()
-                       .reset_index().sort_values("Month"))
-        monthly_grp["MonthLabel"] = monthly_grp["Month"].dt.strftime("%b %Y")
+        monthly_grp = pd.DataFrame(
+            [{"Month": m, "PackedFabricQty": q} for m, q in monthly_totals.items()]
+        ).sort_values("Month")
+        monthly_grp["MonthLabel"] = pd.to_datetime(monthly_grp["Month"], format="%Y-%m").dt.strftime("%b %Y")
         fig = px.bar(monthly_grp, x="MonthLabel", y="PackedFabricQty",
                      text_auto=".0f", color="MonthLabel",
                      color_discrete_sequence=CAMEL_PALETTE)
