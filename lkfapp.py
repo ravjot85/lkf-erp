@@ -1146,13 +1146,15 @@ if menu == "Dashboard":
                        .reset_index().sort_values("Month"))
         monthly_grp["MonthLabel"] = monthly_grp["Month"].dt.strftime("%b %Y")
         fig = px.bar(monthly_grp, x="MonthLabel", y="PackedFabricQty",
-                     text_auto=".0f", color_discrete_sequence=["#C4956A"])
+                     text_auto=".0f", color="MonthLabel",
+                     color_discrete_sequence=CAMEL_PALETTE)
         fig.update_layout(
             xaxis_title="", yaxis_title="Dispatched Qty (KG)",
             margin=dict(t=10, b=10, l=10, r=10),
             height=320,
             paper_bgcolor="white",
             plot_bgcolor="white",
+            showlegend=False,
         )
         st.plotly_chart(fig, use_container_width=True)
 
