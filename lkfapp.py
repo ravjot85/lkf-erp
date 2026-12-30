@@ -852,21 +852,29 @@ def _get_monthly_dispatch_totals():
     month_start = f"{cur_month}-01"
     next_month_start = (now.replace(day=1) + timedelta(days=32)).replace(day=1).strftime("%Y-%m-%d")
 
+    def _record_qty(data):
+        # Fabric + Accessory together make up the full dispatched quantity.
+        return _parse_packed_qty(data.get("FabricDetails","")) + _parse_packed_qty(data.get("AccessoryDetails",""))
+
+    SCHEMA_VERSION = 2  # bump to force a one-time rescan if the totals' definition changes
+
     cache_ref  = db.collection("app_cache").document("monthly_dispatch")
     cache_snap = cache_ref.get()
     cache_data = cache_snap.to_dict() if cache_snap.exists else None
+    if cache_data is not None and cache_data.get("schema_version") != SCHEMA_VERSION:
+        cache_data = None
 
     if cache_data is None:
-        # First run ever: one-time full scan to build the historical
-        # baseline (excluding the current, still-open month). Every load
-        # after this only re-queries the current month.
+        # First run ever (or after a schema change): one-time full scan to
+        # build the historical baseline (excluding the current, still-open
+        # month). Every load after this only re-queries the current month.
         totals = {}
         for d in db.collection("PackingListRaw").stream():
             data = d.to_dict()
             ds   = str(data.get("Date","") or "")
             if len(ds) >= 7 and ds[:7] != cur_month:
                 ym = ds[:7]
-                totals[ym] = totals.get(ym, 0.0) + _parse_packed_qty(data.get("FabricDetails",""))
+                totals[ym] = totals.get(ym, 0.0) + _record_qty(data)
     else:
         totals          = cache_data.get("totals", {})
         last_live_month = cache_data.get("last_live_month")
@@ -877,14 +885,19 @@ def _get_monthly_dispatch_totals():
 
     # Current month is the only range queried fresh, every time.
     live_qty = sum(
-        _parse_packed_qty(d.to_dict().get("FabricDetails",""))
+        _record_qty(d.to_dict())
         for d in db.collection("PackingListRaw")
                    .where("Date", ">=", month_start)
                    .where("Date", "<", next_month_start)
                    .stream()
     )
 
-    cache_ref.set({"totals": totals, "last_live_month": cur_month, "last_live_qty": live_qty})
+    cache_ref.set({
+        "totals": totals,
+        "last_live_month": cur_month,
+        "last_live_qty": live_qty,
+        "schema_version": SCHEMA_VERSION,
+    })
 
     return {**totals, cur_month: live_qty}
 
