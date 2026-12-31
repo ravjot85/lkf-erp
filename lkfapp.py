@@ -708,29 +708,33 @@ def _load_status_df():
         pack_by_base.setdefault(base, []).append(row)
     pack_ids = set(pack_by_base.keys())
 
-    # PartyName + counts per OrderId — counts (not quantity) drive the
-    # "still with processor" check below, since ReceivedQty is routinely a
-    # bit less than sent Qnty (process wastage), which would otherwise look
-    # like an outstanding balance even after a lot is fully received back.
+    # PartyName + distinct LotNo sets per OrderId — lot sets (not raw doc
+    # counts, and not quantity) drive the "still with processor" check below.
+    # Raw doc counts don't work: process_out often has several rows per lot
+    # (one per colour/variant sent), while process_inward usually records the
+    # same lot's receipt in fewer rows, so counts never line up even when a
+    # lot is fully received. Quantity doesn't work either, since ReceivedQty
+    # is routinely a bit less than sent Qnty (process wastage). Comparing
+    # which LotNos were sent vs which were ever received avoids both issues.
     proc_out_party      = {}
     proc_out_party_date = {}
-    proc_out_count      = {}
+    proc_out_lots       = {}   # OrderId -> set of LotNo sent out
     for d in proc_out_raw:
         oid_ = d.get("OrderId","")
         if not oid_:
             continue
-        proc_out_count[oid_] = proc_out_count.get(oid_, 0) + 1
+        proc_out_lots.setdefault(oid_, set()).add(str(d.get("LotNo","")))
         dt_ = str(d.get("Date","") or "")
         if oid_ not in proc_out_party_date or dt_ > proc_out_party_date[oid_]:
             proc_out_party_date[oid_] = dt_
             proc_out_party[oid_]      = d.get("PartyName","")
     proc_out_ids = set(proc_out_party.keys())
 
-    proc_in_count = {}
+    proc_in_lots = {}   # OrderId -> set of LotNo received back
     for d in proc_in_raw:
         oid_ = d.get("OrderId","")
         if oid_:
-            proc_in_count[oid_] = proc_in_count.get(oid_, 0) + 1
+            proc_in_lots.setdefault(oid_, set()).add(str(d.get("LotNo","")))
 
     rows = []
     for d in po_docs:
@@ -752,10 +756,10 @@ def _load_status_df():
             packed_fabric = sum(_parse_packed_qty(r.get("FabricDetails",""))   for r in pack_rows)
             packed_acc    = sum(_parse_packed_qty(r.get("AccessoryDetails","")) for r in pack_rows)
             status = "Dispatched"
-        elif oid in proc_out_ids and proc_out_count.get(oid, 0) > proc_in_count.get(oid, 0):
-            # Sent out more times than received back — still with a processor,
-            # even if an earlier round already came back (e.g. re-sent for a
-            # second process). Checked before proc_in_ids so a re-send after
+        elif oid in proc_out_ids and (proc_out_lots.get(oid, set()) - proc_in_lots.get(oid, set())):
+            # Some sent lot hasn't come back yet — still with a processor,
+            # even if an earlier lot/round already came back (e.g. re-sent for
+            # a second process). Checked before proc_in_ids so a re-send after
             # a full receive isn't stuck showing the old "In House" status.
             party  = proc_out_party.get(oid, "")
             status = f"On Dyeing/Washing ({party})" if party else "On Dyeing/Washing"
